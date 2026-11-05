@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { followupSeconds, enrichState, installEmotionRoutes } from './emotions.mjs';
 import { installAuth, installPlatform, deviceAccess, requireUser, tasksFor, today, completeTask, fail, transaction, wrap } from './platform.mjs';
 import { randomUUID } from 'node:crypto';
+import { installWatchCommunication, watchCommunicationState } from './watch-communication.mjs';
 
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -67,13 +68,16 @@ async function readState(client, deviceId) {
     const date=await today(client,device.profile_id);
     state.tasks=await tasksFor(client,device.profile_id,date);
     state.date=date;
+    state.timezoneOffsetMinutes=Number((await client.query("SELECT extract(epoch FROM ((now() AT TIME ZONE timezone)-(now() AT TIME ZONE 'UTC')))/60 AS minutes FROM profiles WHERE id=$1",[device.profile_id])).rows[0].minutes);
     state.payload.activities=Object.fromEntries(state.tasks.flatMap(t=>[[t.id,t.done],...(t.legacy_key?[[t.legacy_key,t.done]]:[])]));
     state.settings=(await client.query('SELECT * FROM profile_settings WHERE profile_id=$1',[device.profile_id])).rows[0];
   }
+  Object.assign(state,await watchCommunicationState(client,deviceId,device?.profile_id));
   return enrichState(client,state);
 }
 installAuth(app,pool);
 installPlatform(app,pool);
+installWatchCommunication(app,pool,readState);
 installEmotionRoutes(app, pool, validDevice, readState);
 app.get('/health', async (_req, res) => {
   try { await pool.query('SELECT 1'); res.json({ status: 'ok', database: 'connected' }); }
@@ -126,7 +130,7 @@ await pool.query(await readFile(new URL('../db/init.sql', import.meta.url), 'utf
 await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
 await transaction(pool,async db=>{
  await db.query('SELECT pg_advisory_xact_lock(2841)');
- for(const version of ['002-platform','003-procedures','004-lock-order','005-location']) {
+ for(const version of ['002-platform','003-procedures','004-lock-order','005-location','006-watch-communication']) {
   const applied=await db.query('SELECT version FROM schema_migrations WHERE version=$1',[version]);
   if(!applied.rows.length) {
    await db.query(await readFile(new URL(`../db/migrations/${version}.sql`,import.meta.url),'utf8'));

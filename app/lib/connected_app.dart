@@ -122,6 +122,8 @@ class _ConnectedDashboardState extends State<ConnectedDashboard> {
       _notices = [],
       _emotions = [],
       _tags = [];
+  final Map<String, Set<String>> _seenQueryNotices = {};
+  Map<String, dynamic>? _emergencyContact;
   Map<String, dynamic>? _state, _preferences;
   String? _taskDate;
   final _note = TextEditingController();
@@ -191,10 +193,20 @@ class _ConnectedDashboardState extends State<ConnectedDashboard> {
           _api.get('/api/profiles/$id/calendar'),
           _api.get('/api/profiles/$id/settings'),
           _api.get('/api/profiles/$id/notifications'),
+          _api.get('/api/profiles/$id/emergency-contact'),
           if (device != null)
             _api.get('/api/devices/${Uri.encodeComponent(device)}/state')
         ]);
       if (!mounted || generation != _generation) return;
+      final nextNotices = detail.isEmpty ? <dynamic>[] : detail[3] as List;
+      final queryNotices = nextNotices.where((n) => n['kind'] == 'query').toList();
+      final seen = _seenQueryNotices[id];
+      final freshReplies = seen == null ? <dynamic>[] : queryNotices
+          .where((n) => n['read_at'] == null && !seen.contains(n['id'])).toList();
+      if (id != null) {
+        _seenQueryNotices.putIfAbsent(id, () => <String>{})
+            .addAll(queryNotices.map((n) => n['id'] as String));
+      }
       setState(() {
         _profiles = profiles;
         _devices = devices;
@@ -223,14 +235,23 @@ class _ConnectedDashboardState extends State<ConnectedDashboard> {
           _events = detail[1];
           _preferences = detail[2];
           _notices = detail[3];
-          _state = device == null ? null : detail[4];
+          _emergencyContact = detail[4] == null ? null : Map<String, dynamic>.from(detail[4]);
+          _state = device == null ? null : detail[5];
         } else {
           _tasks = [];
           _events = [];
           _notices = [];
           _state = null;
+          _emergencyContact = null;
         }
       });
+      for (final reply in freshReplies.reversed) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Respuesta del reloj: ${reply['body']}'),
+          duration: const Duration(seconds: 8),
+          action: SnackBarAction(label: 'Ver', onPressed: _originalNotifications),
+        ));
+      }
     } catch (error) {
       if (mounted)
         setState(
@@ -408,15 +429,65 @@ class _ConnectedDashboardState extends State<ConnectedDashboard> {
   }
 
   Future<void> _pair() async {
+    if (_emergencyContact == null) {
+      await _contactForm();
+      if (_emergencyContact == null || !mounted) return;
+    }
     final code = await showDialog<String>(context: context, builder: (_) => const PairingCodeDialog());
     if (code == null || !mounted) return;
     try {
+      if (!kIsWeb) {
+        final provisioned = await showDialog<bool>(context: context, barrierDismissible: false,
+            builder: (_) => WatchProvisioningDialog(code: code, api: _api, profileId: _profileId!));
+        if (provisioned == true) { await _reload(); return; }
+        // The web simulator has no BLE radio; API pairing remains available explicitly.
+        if (provisioned != false || !mounted) return;
+      }
       final result = await _api.post('/api/pairings/claim', {'code': code, 'profileId': _profileId, 'name': 'MOVA Kids'});
       if (!mounted) return;
       _updateUi(() { _deviceId = result['device']['id']; });
       await _reload();
       if (mounted) _message('Reloj vinculado correctamente');
     } catch (error) { _message(error); }
+  }
+
+  Future<void> _contactForm() async {
+    final fields = await _form('Contacto SOS', {
+      'Nombre del adulto': _emergencyContact?['name'] ?? _account['name'] ?? '',
+      'Relación': _emergencyContact?['relationship'] ?? '',
+      'Celular (+56912345678)': _emergencyContact?['phone'] ?? _account['phone'] ?? '',
+    });
+    if (fields == null) return;
+    await _mutate('PUT', '$_path/emergency-contact', {
+      'name': fields['Nombre del adulto'], 'relationship': fields['Relación'],
+      'phone': fields['Celular (+56912345678)']?.replaceAll(RegExp(r'[\s()-]'), ''),
+    });
+  }
+
+  Future<void> _queryWatch() async {
+    final device = _deviceId;
+    final profile = _profileId;
+    if (device == null) { _message('Vincula un reloj para enviarle un mensaje.'); return; }
+    final sent = await showDialog<bool>(context: context, barrierDismissible: false,
+        builder: (_) => WatchMessageDialog(accent: _sectionColors[_tab],
+          background: _sectionBackgrounds[_tab], onSend: (message) async {
+            if (!mounted || _profileId != profile || _deviceId != device || !_canWrite) {
+              throw Exception('El dispositivo cambió. Vuelve a abrir el mensaje.');
+            }
+            await _api.post('/api/devices/${Uri.encodeComponent(device)}/queries', {'question': message});
+          }));
+    if (sent == true && mounted) {
+      _message('Mensaje enviado. Te avisaremos cuando el reloj responda.');
+    }
+  }
+
+  Future<void> _configureWatchWifi() async {
+    if (kIsWeb) { _message('La configuración Bluetooth requiere la app instalada en el teléfono.'); return; }
+    final code = await showDialog<String>(context: context, builder: (_) => const PairingCodeDialog());
+    if (code == null || !mounted) return;
+    await showDialog<bool>(context: context, barrierDismissible: false,
+        builder: (_) => WatchProvisioningDialog(code: code, api: _api, profileId: _profileId!, expectedDeviceId: _deviceId));
+    await _reload();
   }
 
   Future<void> _taskForm([Map<String, dynamic>? old]) async {

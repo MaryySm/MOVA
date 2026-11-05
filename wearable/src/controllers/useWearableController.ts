@@ -2,13 +2,24 @@ import { useEffect, useRef, useState } from "react"
 import type { WPage } from "../models/wearable"
 import { KIDS_ACTIVITIES } from "../models/wearable"
 import { useSharedDevice } from "./useSharedDevice"
+import { SHARED_DEVICE_ID, type DeviceState } from "../models/sharedDevice"
 export function useWearableController(onSOS: () => void, sosAck: boolean) {
   const [page, setPage] = useState<WPage>("home")
 
-  const { state, status, busy, update, promptFollowUp, answerFollowUp } = useSharedDevice()
+  const { state, status, busy, update, promptFollowUp, answerFollowUp, deliverQuery, answerQuery } = useSharedDevice()
+  const [cachedContact, setCachedContact] = useState<DeviceState["emergencyContact"]>(() => {
+    try { return JSON.parse(localStorage.getItem(`mova_contact_${SHARED_DEVICE_ID}`) || "null") } catch { return null }
+  })
+  useEffect(() => {
+    if (!state) return
+    setCachedContact(state.emergencyContact || null)
+    localStorage.setItem(`mova_contact_${SHARED_DEVICE_ID}`, JSON.stringify(state.emergencyContact || null))
+  }, [state?.emergencyContact])
   const acts = state?.tasks?.map(a => ({ id:a.id, label:a.title, icon:a.icon, time:a.scheduled_time.slice(0,5), color:"#34D399", done:a.done })) ?? KIDS_ACTIVITIES.map(a => ({ ...a, done: false }))
   const mood = state?.payload.mood ?? null
-  const sosActive = state?.payload.sos ?? false
+  const [pendingSOS, setPendingSOS] = useState(false)
+  const sosActive = pendingSOS || (state?.payload.sos ?? false)
+  const lastSOSAttempt = useRef(0)
   const previousSOS = useRef(false)
   const lastPromptAttempt = useRef(0)
   const [acknowledged, setAcknowledged] = useState(false)
@@ -21,6 +32,20 @@ export function useWearableController(onSOS: () => void, sosAck: boolean) {
 
   const [tick, setTick] = useState(0)
   const [serverOffset, setServerOffset] = useState(0)
+  useEffect(() => {
+    if (!pendingSOS || busy || Date.now() - lastSOSAttempt.current < 6000) return
+    lastSOSAttempt.current = Date.now()
+    void update({ sos: true }).then(saved => { if (saved) setPendingSOS(false) })
+  }, [tick, pendingSOS, busy, update])
+  const lastQueryAttempt = useRef(0)
+  const query = state?.pendingQuery
+  const pendingQuery = query && Date.parse(query.expires_at) > Date.now() + serverOffset ? query : null
+  useEffect(() => {
+    if (pendingQuery && !pendingQuery.delivered_at && !sosActive && !busy && Date.now() - lastQueryAttempt.current > 5000) {
+      lastQueryAttempt.current = Date.now()
+      void deliverQuery(pendingQuery.id)
+    }
+  }, [tick, pendingQuery, sosActive, busy, deliverQuery])
 
   useEffect(() => {
     const iv = setInterval(() => setTick((p) => p + 1), 1000)
@@ -45,12 +70,12 @@ export function useWearableController(onSOS: () => void, sosAck: boolean) {
   }, [state?.serverNow])
   const followUp = state?.followUp ?? null
   useEffect(() => {
-    if (followUp?.dueAt && !followUp.askedAt && !sosActive && !busy &&
+    if (followUp?.dueAt && !followUp.askedAt && !sosActive && !pendingQuery && !busy &&
         Date.now() + serverOffset >= Date.parse(followUp.dueAt) && Date.now() - lastPromptAttempt.current > 5000) {
       lastPromptAttempt.current = Date.now()
       void promptFollowUp(followUp.id)
     }
-  }, [tick, followUp, sosActive, busy, serverOffset, promptFollowUp])
+  }, [tick, followUp, sosActive, pendingQuery, busy, serverOffset, promptFollowUp])
   const confirmEmotion = async (stillFeeling: boolean) => {
     if (followUp && await answerFollowUp(followUp.id, stillFeeling)) setPage("home")
   }
@@ -98,9 +123,9 @@ export function useWearableController(onSOS: () => void, sosAck: boolean) {
         clearInterval(holdRef.current!)
         setHolding(false)
         setHoldPct(0)
-        void update({ sos: true }).then(saved => {
-          if (saved) { setPage("sos"); onSOS() }
-        })
+        setPendingSOS(true)
+        setPage("sos")
+        onSOS()
       }
     }, 100)
   }
@@ -119,6 +144,10 @@ export function useWearableController(onSOS: () => void, sosAck: boolean) {
   )
 
   return {
+    emergencyContact: cachedContact,
+    sosSent: state?.payload.sos ?? false,
+    pendingQuery,
+    answerQuery,
     battery: state?.payload.battery ?? null,
     followUp: followUp?.askedAt ? followUp : null,
     confirmEmotion,

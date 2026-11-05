@@ -1,0 +1,261 @@
+#include "MovaRuntime.h"
+#include <time.h>
+
+LV_FONT_DECLARE(mova_outfit_10);
+LV_FONT_DECLARE(mova_outfit_12);
+LV_FONT_DECLARE(mova_outfit_14);
+LV_FONT_DECLARE(mova_outfit_18);
+LV_FONT_DECLARE(mova_outfit_20);
+LV_FONT_DECLARE(mova_outfit_40);
+LV_FONT_DECLARE(mova_emoji_25);
+LV_FONT_DECLARE(mova_emoji_42);
+
+namespace {
+// Existing MOVA Kids colors and Outfit; fixed physical display is 240 x 240.
+constexpr uint32_t BG=0xFAF5FF, INK=0x1A1A2E, MUTED=0x6B6B8F, ACCENT=0xA78BFA;
+DynamicJsonDocument state(32768);
+String page="home", drawn, queryId, followId;
+uint32_t receivedAt=0, lastDelivery=0, lastPrompt=0, busyUntil=0, holdStarted=0, lastClock=0;
+bool localSOS=false;
+lv_obj_t *clockLabel=nullptr, *holdLabel=nullptr;
+
+time_t dateSeconds(const char *value) {
+  if (!value) return 0;
+  struct tm time{};
+  if(!strptime(value,"%Y-%m-%dT%H:%M:%S",&time))return 0;
+  return mktime(&time);
+}
+int64_t remaining(const char *value) {
+  return int64_t(dateSeconds(value)-dateSeconds(state["serverNow"])) * 1000 - uint32_t(millis()-receivedAt);
+}
+bool sos() { return localSOS || (state["sosPending"]|false) || (state["payload"]["sos"]|false); }
+bool hasQuery() { return !state["pendingQuery"].isNull() && remaining(state["pendingQuery"]["expires_at"])>0; }
+bool hasFollowup() { return !state["followUp"].isNull() && !state["followUp"]["askedAt"].isNull(); }
+String mode() {
+  if(sos())return "sos";
+  if(hasQuery())return "query";
+  if(hasFollowup())return "followup";
+  if(!(state["paired"]|false) || page=="setup")return "setup";
+  return page;
+}
+bool busy() { return int32_t(busyUntil-millis())>0; }
+void send(const char *action,const String &id="",bool answer=false) {
+  StaticJsonDocument<256> data;data["action"]=action;
+  if(id.length())data["id"]=id;
+  data["answer"]=answer;
+  String command;serializeJson(data,command);movaSend(command);
+}
+
+lv_obj_t *label(lv_obj_t *parent,const String &text,int x,int y,int width,const lv_font_t *font,uint32_t color=INK) {
+  auto obj=lv_label_create(parent);
+  lv_label_set_text(obj,text.c_str());lv_obj_set_pos(obj,x,y);lv_obj_set_width(obj,width);
+  lv_obj_set_style_text_font(obj,font,0);lv_obj_set_style_text_color(obj,lv_color_hex(color),0);
+  lv_obj_set_style_text_align(obj,LV_TEXT_ALIGN_CENTER,0);
+  return obj;
+}
+lv_obj_t *button(const String &text,int x,int y,int w,int h,uint32_t color,lv_event_cb_t callback,const lv_font_t *font=&mova_outfit_14) {
+  auto btn=lv_btn_create(lv_scr_act());lv_obj_set_pos(btn,x,y);lv_obj_set_size(btn,w,h);
+  lv_obj_set_style_bg_color(btn,lv_color_hex(color),0);lv_obj_set_style_radius(btn,15,0);
+  lv_obj_set_style_shadow_width(btn,0,0);lv_obj_set_style_border_width(btn,0,0);
+  lv_obj_add_event_cb(btn,callback,LV_EVENT_ALL,nullptr);
+  auto caption=label(btn,text,0,0,w-8,font);lv_obj_center(caption);
+  return btn;
+}
+void render();
+void navigation(lv_event_t *event) {
+  if(lv_event_get_code(event)!=LV_EVENT_CLICKED)return;
+  page=static_cast<const char *>(lv_event_get_user_data(event));drawn="";render();
+}
+void navButton(const char *text,const char *destination,int x,int y,int w,int h,uint32_t color) {
+  auto btn=button(text,x,y,w,h,color,[](lv_event_t *){});
+  lv_obj_add_event_cb(btn,navigation,LV_EVENT_CLICKED,(void*)destination);
+}
+void back(const char *title) {
+  navButton("←","home",9,8,32,27,0xEDE4FF);
+  label(lv_scr_act(),title,45,11,170,&mova_outfit_18);
+}
+void answerEvent(lv_event_t *event) {
+  if(lv_event_get_code(event)!=LV_EVENT_CLICKED || busy())return;
+  const bool answer=lv_event_get_user_data(event)!=nullptr;
+  busyUntil=millis()+15000;
+  if(mode()=="query")send("answer",state["pendingQuery"]["id"].as<String>(),answer);
+  else send("followup",state["followUp"]["id"].as<String>(),answer);
+  label(lv_scr_act(),"Guardando…",30,132,180,&mova_outfit_12,MUTED);
+}
+void answerButton(bool yes,int x,int y,int w,int h,bool emojiOnly) {
+  auto btn=button(emojiOnly?(yes?"👍":"👎"):(yes?"Sí, sigo igual":"No, cambió"),x,y,w,h,yes?0xBBFBD0:0xFB7185,
+      [](lv_event_t *){},emojiOnly?&mova_emoji_42:&mova_outfit_14);
+  lv_obj_add_event_cb(btn,answerEvent,LV_EVENT_CLICKED,yes?(void*)1:nullptr);
+}
+void sosEvent(lv_event_t *event) {
+  auto code=lv_event_get_code(event);
+  if(code==LV_EVENT_PRESSED)holdStarted=millis();
+  if(code==LV_EVENT_RELEASED || code==LV_EVENT_PRESS_LOST) {
+      holdStarted=0;
+    if(holdLabel) {lv_obj_set_style_text_font(holdLabel,&mova_emoji_25,0);lv_label_set_text(holdLabel,"🆘");}
+  }
+}
+void render() {
+  const String current=mode();
+  String signature=current+String(busy())+String(state["online"]|false)+(state["message"]|"")+(state["setupCode"]|"");
+  for(const char *key:{"payload","tasks","pendingQuery","followUp","emergencyContact"})serializeJson(state[key],signature);
+  if(signature==drawn)return;
+  // Never destroy the pressed SOS control while an ordinary poll arrives.
+  if(holdStarted && current=="home")return;
+  drawn=signature;
+  lv_obj_clean(lv_scr_act());clockLabel=nullptr;holdLabel=nullptr;
+  lv_obj_set_style_bg_color(lv_scr_act(),lv_color_hex(current=="sos"?0xFF3B30:BG),0);
+  lv_obj_set_style_text_font(lv_scr_act(),&mova_outfit_14,0);
+  if(current=="sos") {
+    label(lv_scr_act(),"🆘",85,12,70,&mova_emoji_25,0xFFFFFF);
+    label(lv_scr_act(),(state["payload"]["sos"]|false)?"¡SOS registrado!":"SOS pendiente de conexión",12,46,216,&mova_outfit_18,0xFFFFFF);
+    if(!state["emergencyContact"].isNull()) {
+      label(lv_scr_act(),state["emergencyContact"]["name"].as<String>(),12,95,216,&mova_outfit_20,0xFFFFFF);
+      label(lv_scr_act(),state["emergencyContact"]["relationship"].as<String>(),12,130,216,&mova_outfit_14,0xFFFFFF);
+      label(lv_scr_act(),state["emergencyContact"]["phone"].as<String>(),8,160,224,&mova_outfit_20,0xFFFFFF);
+    } else label(lv_scr_act(),"El tutor debe completar el contacto SOS",15,105,210,&mova_outfit_18,0xFFFFFF);
+    label(lv_scr_act(),"Muéstrale este contacto a un adulto",12,210,216,&mova_outfit_12,0xFFFFFF);
+    return;
+  }
+  if(current=="query") {
+    label(lv_scr_act(),state["pendingQuery"]["question"].as<String>(),12,25,216,&mova_outfit_20);
+    answerButton(true,0,143,119,97,true);answerButton(false,121,143,119,97,true);
+    return;
+  }
+  if(current=="followup") {
+    label(lv_scr_act(),"¿Aún te sientes «"+state["followUp"]["mood"].as<String>()+"»?",15,24,210,&mova_outfit_20);
+    label(lv_scr_act(),"Te preguntamos una sola vez.",12,98,216,&mova_outfit_12,MUTED);
+    answerButton(true,16,140,208,38,false);answerButton(false,16,188,208,38,false);
+    return;
+  }
+  if(current=="setup") {
+    back("Wi-Fi del reloj");
+    const String code=state["setupCode"]|"";
+    if(code.length()) {
+      label(lv_scr_act(),"Escanea desde MOVA o ingresa",8,48,224,&mova_outfit_12,MUTED);
+      const String qr="mova://pair?code="+code;
+      auto image=lv_qrcode_create(lv_scr_act(),86,lv_color_hex(INK),lv_color_white());
+      lv_qrcode_update(image,qr.c_str(),qr.length());lv_obj_set_pos(image,77,70);
+      label(lv_scr_act(),code,12,163,216,&mova_outfit_20,0x8B6BC7);
+      label(lv_scr_act(),"Código Bluetooth · 10 minutos",8,194,224,&mova_outfit_12,MUTED);
+    } else {
+      label(lv_scr_act(),"Inicia la configuración y acerca el teléfono",15,60,210,&mova_outfit_18);
+      button("Mostrar código",24,135,192,42,0xDDD0FF,[](lv_event_t *event){if(lv_event_get_code(event)==LV_EVENT_CLICKED)send("setup");});
+    }
+    label(lv_scr_act(),state["message"]|"",8,216,224,&mova_outfit_10,MUTED);
+    return;
+  }
+  if(current=="activities") {
+    back("Actividades");
+    auto list=lv_obj_create(lv_scr_act());lv_obj_set_pos(list,8,44);lv_obj_set_size(list,224,188);
+    lv_obj_set_style_pad_all(list,2,0);lv_obj_set_style_border_width(list,0,0);lv_obj_set_style_bg_opa(list,LV_OPA_TRANSP,0);
+    int y=0,index=0;
+    for(JsonObject task:state["tasks"].as<JsonArray>()) {
+      auto row=lv_btn_create(list);lv_obj_set_pos(row,0,y);lv_obj_set_size(row,214,43);
+      lv_obj_set_style_bg_color(row,lv_color_hex((task["done"]|false)?0xBBFBD0:0xFFFFFF),0);
+      lv_obj_set_style_radius(row,12,0);lv_obj_set_style_shadow_width(row,0,0);
+      label(row,task["title"].as<String>(),0,0,155,&mova_outfit_14);
+      label(row,task["scheduled_time"].as<String>().substring(0,5),150,0,49,&mova_outfit_10,MUTED);
+      lv_obj_add_event_cb(row,[](lv_event_t *event){
+        if(lv_event_get_code(event)!=LV_EVENT_CLICKED||busy())return;
+        size_t index=(size_t)lv_event_get_user_data(event);
+        JsonObject task=state["tasks"][index];StaticJsonDocument<256> command;
+        command["action"]="task";command["id"]=task["id"];command["done"]=!(task["done"]|false);
+        String json;serializeJson(command,json);movaSend(json);busyUntil=millis()+15000;
+      },LV_EVENT_CLICKED,(void*)index++);
+      y+=49;
+    }
+    return;
+  }
+  if(current=="emotions") {
+    back("¿Cómo te sientes?");
+    const char *names[]={"¡Genial!","Bien","Normal","Cansado","Triste","Enojado"};
+    const char *icons[]={"😄","🙂","😐","😴","😢","😡"};
+    const uint32_t colors[]={0xBBFBD0,0xBFDBFE,0xDDD0FF,0xFDE68A,0xFECDD3,0xFED7AA};
+    for(int i=0;i<6;i++) {
+      int x=8+(i%2)*116,y=46+(i/2)*61;
+      auto btn=button("",x,y,108,55,colors[i],[](lv_event_t *){});
+      label(btn,icons[i],0,-3,90,&mova_emoji_25);
+      label(btn,names[i],0,26,90,&mova_outfit_12);
+      lv_obj_add_event_cb(btn,[](lv_event_t *event){
+        if(lv_event_get_code(event)!=LV_EVENT_CLICKED||busy())return;
+        StaticJsonDocument<160> data;data["action"]="mood";data["mood"]=(const char*)lv_event_get_user_data(event);
+        String json;serializeJson(data,json);movaSend(json);busyUntil=millis()+15000;page="home";drawn="";render();
+      },LV_EVENT_CLICKED,(void*)names[i]);
+    }
+    return;
+  }
+  // Existing home hierarchy and controls, fitted to the physical 240 x 240 screen.
+  const String battery=state["payload"]["battery"].is<int>()?String(state["payload"]["battery"].as<int>())+"%":"—";
+  label(lv_scr_act(),battery,185,5,48,&mova_outfit_10,MUTED);
+  clockLabel=label(lv_scr_act(),"--:--",45,19,150,&mova_outfit_40);
+  label(lv_scr_act(),state["date"]|"",30,61,180,&mova_outfit_10,MUTED);
+  auto activities=button("",15,80,101,65,0xBBFBD0,[](lv_event_t *){});
+  lv_obj_add_event_cb(activities,navigation,LV_EVENT_CLICKED,(void*)"activities");
+  lv_obj_set_style_bg_grad_color(activities,lv_color_hex(0x6EE7B7),0);lv_obj_set_style_bg_grad_dir(activities,LV_GRAD_DIR_VER,0);
+  label(activities,"📋",0,-2,83,&mova_emoji_25);
+  label(activities,"Actividades",0,32,83,&mova_outfit_10,0x065F46);
+  auto emotions=button("",124,80,101,65,0xBFDBFE,[](lv_event_t *){});
+  lv_obj_add_event_cb(emotions,navigation,LV_EVENT_CLICKED,(void*)"emotions");
+  lv_obj_set_style_bg_grad_color(emotions,lv_color_hex(0x93C5FD),0);lv_obj_set_style_bg_grad_dir(emotions,LV_GRAD_DIR_VER,0);
+  const String mood=state["payload"]["mood"]|"Estado";
+  const char *moodIcon="😊";
+  if(mood=="¡Genial!")moodIcon="😄";else if(mood=="Bien")moodIcon="🙂";else if(mood=="Normal")moodIcon="😐";
+  else if(mood=="Cansado")moodIcon="😴";else if(mood=="Triste")moodIcon="😢";else if(mood=="Enojado")moodIcon="😡";
+  label(emotions,moodIcon,0,-2,83,&mova_emoji_25);label(emotions,mood,0,32,83,&mova_outfit_10,0x1E3A5F);
+  int total=0,done=0;
+  for(JsonObject task:state["tasks"].as<JsonArray>()){total++;if(task["done"]|false)done++;}
+  int percentage=total?done*100/total:0;
+  label(lv_scr_act(),"Progreso de actividades",10,151,173,&mova_outfit_10,MUTED);
+  label(lv_scr_act(),String(percentage)+"%",184,151,45,&mova_outfit_10,0x34D399);
+  auto bar=lv_bar_create(lv_scr_act());lv_obj_set_pos(bar,15,166);lv_obj_set_size(bar,210,5);
+  lv_bar_set_value(bar,percentage,LV_ANIM_OFF);lv_obj_set_style_bg_color(bar,lv_color_hex(0xE5E0EA),LV_PART_MAIN);
+  lv_obj_set_style_bg_color(bar,lv_color_hex(0x34D399),LV_PART_INDICATOR);
+  auto sosButton=button("",96,176,48,48,0xFF3B30,sosEvent);
+  lv_obj_set_style_radius(sosButton,LV_RADIUS_CIRCLE,0);
+  lv_obj_set_style_bg_grad_color(sosButton,lv_color_hex(0xFF6B9D),0);lv_obj_set_style_bg_grad_dir(sosButton,LV_GRAD_DIR_VER,0);
+  holdLabel=label(sosButton,"🆘",0,0,40,&mova_emoji_25,0xFFFFFF);lv_obj_center(holdLabel);
+  // Long press on the status line opens setup without changing existing home buttons.
+  auto status=label(lv_scr_act(),state["message"]|"",5,221,230,&mova_outfit_10,MUTED);
+  lv_obj_add_flag(status,LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(status,[](lv_event_t *event){if(lv_event_get_code(event)==LV_EVENT_LONG_PRESSED){page="setup";drawn="";render();}},LV_EVENT_LONG_PRESSED,nullptr);
+}
+}
+
+void movaRender(const String &json) {
+  DynamicJsonDocument next(32768);
+  if(deserializeJson(next,json))return;
+  state.clear();state.set(next);
+  if((state["sosPending"]|false)||(state["payload"]["sos"]|false))localSOS=false;
+  receivedAt=millis();busyUntil=0;render();
+}
+
+void movaUiTick() {
+  if(holdStarted && millis()-holdStarted>=4000) {
+    holdStarted=0;localSOS=true;send("sos");drawn="";render();
+  } else if(holdStarted && holdLabel) {
+    String text=String(4-(millis()-holdStarted)/1000);
+    lv_obj_set_style_text_font(holdLabel,&mova_outfit_20,0);lv_label_set_text(holdLabel,text.c_str());
+  }
+  if(clockLabel && millis()-lastClock>1000) {
+    lastClock=millis();
+    // PostgreSQL computes the profile's current UTC offset, including DST.
+    struct tm local{};char text[8]="--:--";
+    time_t now=time(nullptr);
+    if(now>1700000000 && state["timezoneOffsetMinutes"].is<int>()) {
+      now+=state["timezoneOffsetMinutes"].as<int>()*60;
+      gmtime_r(&now,&local);strftime(text,sizeof(text),"%H:%M",&local);
+    }
+    lv_label_set_text(clockLabel,text);
+  }
+  if(!sos() && !busy()) {
+    if(hasQuery() && millis()-lastDelivery>6000 && state["pendingQuery"]["delivered_at"].isNull()) {
+      lastDelivery=millis();send("delivered",state["pendingQuery"]["id"].as<String>());
+    } else if(!hasQuery() && !state["followUp"].isNull() && state["followUp"]["askedAt"].isNull() &&
+      remaining(state["followUp"]["dueAt"])<=0 && millis()-lastPrompt>6000) {
+      lastPrompt=millis();send("prompt",state["followUp"]["id"].as<String>());
+    }
+  }
+  static uint32_t lastRender=0;
+  if(millis()-lastRender>500) {lastRender=millis();render();}
+}

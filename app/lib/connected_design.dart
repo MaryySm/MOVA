@@ -195,6 +195,14 @@ extension _ConnectedOriginalDesign on _ConnectedDashboardState {
                     borderSide: BorderSide(color: _accent)))),
         child: Scaffold(
             backgroundColor: _sectionBackgrounds[_tab],
+            floatingActionButton: _profileId != null && _profile?['role'] != 'viewer'
+                ? FloatingActionButton(
+                    tooltip: 'Mensaje al reloj',
+                    backgroundColor: _accent,
+                    foregroundColor: Colors.white,
+                    onPressed: _writing ? null : _queryWatch,
+                    child: const Icon(Icons.chat_bubble_outline_rounded))
+                : null,
             body: SafeArea(
                 bottom: false,
                 child: Column(children: [
@@ -318,8 +326,11 @@ extension _ConnectedOriginalDesign on _ConnectedDashboardState {
                       child: IconButton(
                           onPressed: _originalNotifications,
                           tooltip: 'Notificaciones',
-                          icon: const Icon(Icons.notifications_none_rounded,
-                              color: Color(0xfff590b8)))),
+                          icon: Badge(
+                              isLabelVisible: _notices.any((n) => n['read_at'] == null),
+                              backgroundColor: const Color(0xfff590b8),
+                              child: const Icon(Icons.notifications_none_rounded,
+                                  color: Color(0xfff590b8))))),
                   const SizedBox(width: 9),
                   InkWell(
                       onTap: () => _updateUi(() => _tab = 4), child: _avatar())
@@ -969,6 +980,9 @@ extension _ConnectedOriginalDesign on _ConnectedDashboardState {
         if (_profile?['role'] == 'owner')
           _settingsItem(Icons.people_outline, 'Cuidadores',
               'Gestionar permisos del perfil', _members),
+        _settingsItem(Icons.contact_phone_outlined, 'Contacto SOS',
+            _emergencyContact == null ? 'Completar datos obligatorios' : '${_emergencyContact!['name']} · ${_emergencyContact!['phone']}',
+            _profile?['role'] == 'owner' ? _contactForm : null),
         _settingsItem(
             Icons.notifications_none,
             'Notificaciones',
@@ -1090,6 +1104,8 @@ extension _ConnectedOriginalDesign on _ConnectedDashboardState {
                             unawaited(_reload());
                           }),
                     if (_deviceId != null) ...[
+                      _settingsItem(Icons.wifi, 'Wi-Fi del reloj', 'Configurar por Bluetooth · hasta 5 redes',
+                          _profile?['role'] == 'owner' ? _configureWatchWifi : null),
                       Text(_deviceId!,
                           style: const TextStyle(
                               fontWeight: FontWeight.w800,
@@ -1117,6 +1133,9 @@ extension _ConnectedOriginalDesign on _ConnectedDashboardState {
             try {
               await this._api.post('/api/auth/logout', {});
             } catch (_) {}
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).clearSnackBars();
+            ScaffoldMessenger.of(context).removeCurrentSnackBar();
             await widget.onLogout();
           },
           icon: const Icon(Icons.logout),
@@ -1151,6 +1170,7 @@ extension _ConnectedOriginalDesign on _ConnectedDashboardState {
   }
 
   Future<void> _originalNotifications() async {
+    if (!mounted) return;
     await showModalBottomSheet<void>(
         context: context,
         backgroundColor: Colors.white,

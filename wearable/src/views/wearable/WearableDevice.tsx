@@ -10,6 +10,10 @@ export function WearableDevice({
 }) {
   const {
     battery,
+    emergencyContact,
+    sosSent,
+    pendingQuery,
+    answerQuery,
     followUp,
     confirmEmotion,
     status,
@@ -68,7 +72,17 @@ export function WearableDevice({
         {status}{acknowledged ? " · SOS confirmado por el teléfono" : ""}
       </p>
     }>
-        {followUp && !sosActive && <div role="dialog" aria-label="Seguimiento de emoción" style={{
+        {pendingQuery && !sosActive && <div role="dialog" aria-label="Consulta del tutor" style={{
+          position: "absolute", inset: 0, zIndex: 45, background: "#FAF5FF",
+          display: "flex", flexDirection: "column", textAlign: "center",
+        }}>
+          <strong style={{ flex: 1, display: "grid", placeItems: "center", padding: "20px 14px", fontSize: 20, color: "#1A1A2E", overflowWrap: "anywhere" }}>{pendingQuery.question}</strong>
+          <div style={{ display: "flex", height: "42%", gap: 2 }}>
+            <button aria-label="Sí, pulgar arriba" disabled={busy} onClick={() => void answerQuery(pendingQuery.id, true)} style={{ flex: 1, border: 0, background: "#BBFBD0", fontSize: 48, cursor: "pointer" }}>👍</button>
+            <button aria-label="No, pulgar abajo" disabled={busy} onClick={() => void answerQuery(pendingQuery.id, false)} style={{ flex: 1, border: 0, background: "#FB7185", fontSize: 48, cursor: "pointer" }}>👎</button>
+          </div>
+        </div>}
+        {followUp && !sosActive && !pendingQuery && <div role="dialog" aria-label="Seguimiento de emoción" style={{
           position: "absolute", inset: 0, zIndex: 40, background: "#FAF5FF", padding: "30px 18px 14px",
           display: "flex", flexDirection: "column", justifyContent: "center", gap: 10, textAlign: "center",
         }}>
@@ -593,7 +607,7 @@ export function WearableDevice({
                 marginBottom: 6,
               }}
             >
-              ¡SOS registrado!
+              {sosSent ? "¡SOS registrado!" : "SOS pendiente de conexión"}
             </div>
             <div
               style={{
@@ -604,9 +618,11 @@ export function WearableDevice({
                 marginBottom: 18,
               }}
             >
-              Disponible en el teléfono
-              <br />
-              de mamá / papá
+              {emergencyContact ? <>
+                {emergencyContact.name}<br />
+                {emergencyContact.relationship}<br />
+                {emergencyContact.phone}
+              </> : "El tutor debe completar el contacto SOS"}
             </div>
             {/* Pulse rings */}
             <div

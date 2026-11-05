@@ -15,7 +15,7 @@ export async function fixture(){
   return response;
  }
 
- async function account(){const response=await request('/api/auth/register','POST',{email:`test-${randomUUID()}@mova.local`,name:'Prueba',profileName:'Perfil prueba',password:'MovaTest2026!'}); if(response.status!==201)throw new Error(await response.text());const data=await response.json();users.push(data.user.id);return data;}
+ async function account(){const response=await request('/api/auth/register','POST',{email:`test-${randomUUID()}@mova.local`,name:'Prueba',profileName:'Perfil prueba',phone:'+56912345678',relationship:'Tutor',password:'MovaTest2026!'}); if(response.status!==201)throw new Error(await response.text());const data=await response.json();users.push(data.user.id);return data;}
  async function device(account){const id=`test-${randomUUID()}`;const response=await request('/api/devices','POST',{id,name:'Reloj prueba',profileId:account.profile.id},account.token);if(response.status!==201)throw new Error(await response.text());devices.push(id);return id;}
  async function cleanup(){
   for(const id of devices){await pool.query('DELETE FROM device_locations WHERE device_id=$1',[id]);await pool.query('DELETE FROM emotion_entry_tags WHERE entry_id IN(SELECT id FROM emotion_entries WHERE device_id=$1)',[id]);await pool.query('DELETE FROM emotion_entries WHERE device_id=$1',[id]);await pool.query('DELETE FROM wearable_syncs WHERE device_id=$1',[id]);await pool.query('DELETE FROM wearable_states WHERE device_id=$1',[id]);}

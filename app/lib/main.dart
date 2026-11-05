@@ -7,6 +7,8 @@ import 'device_location_map.dart';
 import 'api_connection.dart';
 import 'connection_dialog.dart';
 import 'pairing_scanner.dart';
+import 'watch_provisioning.dart';
+import 'watch_message_dialog.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -380,6 +382,7 @@ class SignupScreen extends StatefulWidget {
 
 class _SignupScreenState extends State<SignupScreen> {
   final _adult = TextEditingController();
+  final _relationship = TextEditingController();
   final _name = TextEditingController();
   final _age = TextEditingController();
   final _phone = TextEditingController();
@@ -393,6 +396,7 @@ class _SignupScreenState extends State<SignupScreen> {
   void dispose() {
     _password.dispose();
     _adult.dispose();
+    _relationship.dispose();
     _name.dispose();
     _age.dispose();
     _phone.dispose();
@@ -405,9 +409,10 @@ class _SignupScreenState extends State<SignupScreen> {
     if (_busy) return;
     final age = int.tryParse(_age.text);
     final valid = _adult.text.trim().isNotEmpty &&
+        _relationship.text.trim().isNotEmpty &&
         _name.text.trim().isNotEmpty &&
         (_age.text.isEmpty || (age != null && age >= 0 && age <= 120)) &&
-        (_phone.text.isEmpty || RegExp(r'^\d{8}$').hasMatch(_phone.text)) &&
+        RegExp(r'^\d{8}$').hasMatch(_phone.text) &&
         _email.text.contains('@') &&
         _password.text.length >= 10 &&
         _password.text.length <= 128;
@@ -421,6 +426,7 @@ class _SignupScreenState extends State<SignupScreen> {
       if (widget.register != null) {
         await widget.register!({
           'name': _adult.text.trim(),
+          'relationship': _relationship.text.trim(),
           'profileName': _name.text.trim(),
           'age': age,
           'phone': _phone.text.isEmpty ? '' : '+569${_phone.text}',
@@ -495,10 +501,11 @@ class _SignupScreenState extends State<SignupScreen> {
                     style: TextStyle(color: Color(0xffa86b48), fontSize: 13))),
             _signupField(
                 'Nombre y apellido del adulto *', _adult, 'Ej. María González'),
+            _signupField('Relación con el usuario *', _relationship, 'Ej. Madre, padre o tutor'),
             _signupField('Nombre del usuario *', _name, 'Ej. Carlos'),
             _signupField('Edad del usuario · Opcional', _age, 'Ej. 10',
                 numeric: true),
-            const Text('NÚMERO DE TELÉFONO · OPCIONAL',
+            const Text('CELULAR DEL ADULTO RESPONSABLE *',
                 style: TextStyle(
                     color: Color(0xffa86b48),
                     fontSize: 10,

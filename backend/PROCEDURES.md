@@ -20,6 +20,9 @@ La migración `003-procedures.sql` agrega procedimientos reales PL/pgSQL y `pair
 | Administrar cuenta | sp_administrar_cuenta | validar usuario → sesión/cierre/cambio de hash/preferencias → historial |
 | Archivar | sp_archivar_recurso / sp_archivar_dispositivo | permisos → archivo lógico e invalidación cuando corresponde → historial |
 | Lectura de avisos | sp_leer_aviso | permisos → guardar lectura individual |
+| Contacto SOS | sp_guardar_contacto | validar propietario → sp_validar_contacto → guardar contacto por perfil → historial |
+| Consulta del tutor | sp_enviar_consulta | validar dispositivo y permiso → expirar consulta anterior vencida → comprobar cola → insertar → historial |
+| Recepción/respuesta del reloj | sp_procesar_respuesta | validar credencial de dispositivo → bloquear consulta → validar plazo/idempotencia → entrega/respuesta → aviso único → historial |
 
 Los procedimientos no ejecutan COMMIT ni ROLLBACK. Un CALL es atómico; si un hijo lanza una excepción no controlada se revierte la llamada. Cuando la API necesita leer el resultado dentro del mismo proceso, usa una transacción explícita y hace rollback ante cualquier fallo. `sp_error` comunica un mensaje y estado HTTP mediante SQLSTATE P0001; la API convierte esos errores a JSON sin exponer detalles SQL internos.
 
@@ -46,7 +49,7 @@ Esto modifica datos: para una demostración reversible ejecutar dentro de BEGIN 
 
 El secreto pendiente permanece localmente hasta la vinculación para tolerar recargas y pérdida temporal de red. El código no permite consultar credenciales. Desvincular desde el teléfono archiva el dispositivo e invalida su token. “Vincular otro reloj” en el simulador solo limpia su sesión local; la administración del dispositivo sigue en el teléfono.
 
-Las rutas anteriores de registro/canje permanecen por compatibilidad con clientes instalados y también llaman a procedimientos almacenados. La interfaz nueva utiliza exclusivamente vinculación inversa.
+Las rutas anteriores de registro/canje permanecen por compatibilidad con clientes instalados y también llaman a procedimientos almacenados. En el reloj físico sin Wi-Fi, el código inicial autoriza BLE: el teléfono inicia/completa la vinculación por la API y transfiere la credencial limitada al reloj mediante BLE cifrado. La contraseña Wi-Fi permanece fuera de PostgreSQL. Ver [el firmware](../firmware/twatch-s3/README.md).
 
 ## pgAdmin
 
@@ -58,7 +61,7 @@ WHERE routine_schema='public' AND routine_type='PROCEDURE'
 ORDER BY routine_name;
 ```
 
-Hay 33 procedimientos instalados. Ahora hay 25 tablas (incluida schema_migrations). Se añadió solo la tabla necesaria para las solicitudes de vinculación; una lógica más centralizada no exige duplicar tablas.
+Con la migración `006-watch-communication.sql` hay 39 procedimientos y 27 tablas (incluida schema_migrations). El registro llama a `sp_validar_contacto` antes del proceso anterior, conservado como `sp_registrar_usuario_base`, y crea el contacto dentro de la misma llamada atómica. Los nuevos perfiles heredan el contacto del propietario cuando está completo. Los registros antiguos no reciben nombres, relaciones ni números inventados.
 
 ## Verificación
 

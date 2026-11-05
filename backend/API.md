@@ -2,7 +2,7 @@
 
 Base local: `http://localhost:3000`. JSON. El encabezado `Authorization: Bearer <token>` es obligatorio salvo para salud, registro, acceso, inicio/consulta de vinculación y canje legacy. Las respuestas no incluyen hashes de contraseña ni credenciales de otros dispositivos.
 
-## Tablas (25)
+## Tablas (27)
 
 | Área | Tablas | Relación |
 |---|---|---|
@@ -13,6 +13,7 @@ Base local: `http://localhost:3000`. JSON. El encabezado `Authorization: Bearer 
 | Agenda | calendar_events | Eventos del perfil con inicio, fin y notas |
 | Emociones | emotion_types, emotion_tags, emotion_entries, emotion_entry_tags | Catálogos, observaciones fechadas, notas, etiquetas y seguimiento |
 | Avisos | sos_events, notifications, notification_reads | SOS abierto/confirmado y lectura independiente por usuario |
+| Comunicación | emergency_contacts, device_queries | Contacto SOS por perfil y consultas con entrega, vencimiento y respuesta |
 | Sincronización | wearable_states, wearable_syncs, telemetry_samples, device_locations | Estado actual, recepción histórica y muestras de sensores |
 | Operación | audit_logs, schema_migrations | Auditoría básica de acciones y migraciones aplicadas |
 
@@ -25,7 +26,7 @@ Los procesos de escritura se coordinan mediante procedimientos almacenados PL/pg
 | Método | Ruta | Cuerpo / resultado |
 |---|---|---|
 | GET | /health | Estado de API y conexión PostgreSQL |
-| POST | /api/auth/register | email, password (10–128), name, profileName, age opcional, diagnosis opcional; devuelve token, user, profile |
+| POST | /api/auth/register | email, password (10–128), name, relationship, phone (+56912345678), profileName, age opcional, diagnosis opcional; devuelve token, user, profile |
 | POST | /api/auth/login | email, password; devuelve token y user |
 | GET | /api/auth/me | Usuario de la sesión |
 | POST | /api/auth/logout | Revoca sesión actual; 204 |
@@ -85,7 +86,22 @@ Un nuevo registro en el mismo reloj reemplaza un seguimiento pendiente anterior.
 
 Errores JSON `{error}`: 400 entrada inválida, 401 sesión ausente/vencida, 403 permiso insuficiente, 404 recurso no disponible, 409 conflicto, 429 límite de intentos. Las actualizaciones compuestas de sincronización son transaccionales. Los ensayos prueban permisos, vinculación, tareas por fecha, agenda, emociones, seguimiento idempotente, límites de calendario chileno, paginación, SOS, preferencias, telemetría, lectura de avisos y revocación.
 
-Los puertos, secretos y conexiones de Compose son de desarrollo. No se incluye envío SMTP, recuperación por correo, entrega push ni firmware del reloj físico. Los avisos SOS requieren que el cliente cuidador esté abierto y conectado para verlos. La auditoría implementada cubre registros, vinculación y sincronización; no es un registro completo de todas las lecturas y cambios administrativos.
+Los puertos, secretos y conexiones de Compose son de desarrollo. No se incluye envío SMTP, recuperación por correo ni entrega push. Existe firmware para T-Watch S3 en `firmware/twatch-s3`, cuya prueba física es independiente de su compilación. Los avisos SOS requieren que el cliente cuidador esté abierto y conectado para verlos. La auditoría no es un registro completo de todas las lecturas.
+
+## Contacto SOS y consultas al reloj
+
+| Método | Ruta | Autorización / resultado |
+|---|---|---|
+| GET | /api/profiles/:profileId/emergency-contact | Miembros del perfil; `{name,relationship,phone}` o null para cuentas antiguas incompletas |
+| PUT | /api/profiles/:profileId/emergency-contact | Propietario; los tres campos obligatorios, celular en formato internacional |
+| GET | /api/devices/:deviceId/queries | Miembros; últimos 50 registros, status pending/answered/expired y fechas de envío/entrega/respuesta |
+| POST | /api/devices/:deviceId/queries | Propietario/cuidador; `{question}` de 1–80 caracteres, una pendiente por reloj, vence en 15 minutos; 201 |
+| POST | /api/devices/:deviceId/queries/:queryId/delivered | Solo credencial del mismo reloj; confirma que mostró la consulta |
+| POST | /api/devices/:deviceId/queries/:queryId/answer | Solo el mismo reloj; `{answer:true/false}`. Repetir la misma respuesta es idempotente; cambiarla da 409 |
+
+`GET /api/devices/:deviceId/state` agrega `emergencyContact`, `pendingQuery` y `timezoneOffsetMinutes`. Los dos POST de recepción/respuesta devuelven el estado actualizado. Una consulta vencida no se presenta ni acepta respuesta; no se interpreta el silencio como «No». La respuesta crea exactamente un aviso para el tutor. SOS interrumpe las consultas; el seguimiento emocional espera su turno.
+
+Las claves Wi-Fi no se envían a estas rutas ni se almacenan en PostgreSQL. El teléfono las entrega al firmware por BLE autenticado. Para el primer arranque sin internet, el teléfono usa las rutas actuales de vinculación como intermediario después de enlazarse por Bluetooth; el simulador mantiene su flujo de código generado por la API.
 
 ## Ubicación simulada para pruebas
 

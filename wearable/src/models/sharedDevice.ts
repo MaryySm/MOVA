@@ -28,6 +28,8 @@ export type DeviceState = {
   updatedAt: string | null
   followUp: EmotionEntry | null
   serverNow: string
+  emergencyContact?: { name: string; relationship: string; phone: string } | null
+  pendingQuery?: { id: string; question: string; created_at: string; expires_at: string; delivered_at: string | null } | null
   tasks?: { id: string; title: string; icon: string; scheduled_time: string; done: boolean }[]
 }
 export const SHARED_DEVICE_ID = localStorage.getItem("mova_device_id") || import.meta.env.VITE_MOVA_DEVICE_ID || "MOVA-2841"

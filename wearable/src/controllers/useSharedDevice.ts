@@ -63,5 +63,7 @@ export function useSharedDevice() {
   const update = useCallback((patch: Partial<DevicePayload>) => send(endpoint, "PATCH", patch), [send])
   const promptFollowUp = useCallback((id: string) => send(`${api}/api/devices/${encodeURIComponent(SHARED_DEVICE_ID)}/emotions/${id}/prompt`, "POST", {}), [send])
   const answerFollowUp = useCallback((id: string, stillFeeling: boolean) => send(`${api}/api/devices/${encodeURIComponent(SHARED_DEVICE_ID)}/emotions/${id}/answer`, "POST", { stillFeeling }), [send])
-  return { state, status, busy, update, promptFollowUp, answerFollowUp }
+  const deliverQuery = useCallback((id: string) => send(`${api}/api/devices/${encodeURIComponent(SHARED_DEVICE_ID)}/queries/${id}/delivered`, "POST", {}), [send])
+  const answerQuery = useCallback((id: string, answer: boolean) => send(`${api}/api/devices/${encodeURIComponent(SHARED_DEVICE_ID)}/queries/${id}/answer`, "POST", { answer }), [send])
+  return { state, status, busy, update, promptFollowUp, answerFollowUp, deliverQuery, answerQuery }
 }

@@ -38,7 +38,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>MOVA usa la cámara para escanear el QR del reloj y vincularlo a tu perfil.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>MOVA usa Bluetooth para conectarse a tu wearable y sincronizar tus datos.</string>
+	<string>MOVA usa Bluetooth para vincular el reloj y entregarle la red Wi-Fi que utilizará para conectarse a la API.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
