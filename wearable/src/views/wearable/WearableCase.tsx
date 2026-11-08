@@ -6,10 +6,12 @@ export default function WearableCase({
   children,
   background = "#FAF5FF",
   footer,
+  onActivity,
 }: {
   children: ReactNode
   background?: string
   footer?: ReactNode
+  onActivity?: () => void
 }) {
   return (
     <div
@@ -48,6 +50,9 @@ export default function WearableCase({
           }}
         />
         <div
+          onPointerDownCapture={onActivity}
+          onKeyDownCapture={onActivity}
+          onWheelCapture={onActivity}
           style={{
             width: W,
             height: H,

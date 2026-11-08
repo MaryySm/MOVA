@@ -103,9 +103,11 @@ bool acceptState(const String &response) {
   DynamicJsonDocument data(32768);
   if (deserializeJson(data,response) || !data["payload"].is<JsonObject>() || data["deviceId"] != deviceId) return false;
   cachedState = response;
-  // Persist only the emergency contact, not stale tasks/queries. Show it even without internet.
+  // Keep the emergency contact and last recorded mood available offline after reboot.
   String contact; serializeJson(data["emergencyContact"],contact);
   if (store.getString("contact") != contact) store.putString("contact",contact);
+  String mood; serializeJson(data["payload"]["mood"],mood);
+  if (store.getString("lastMood","null") != mood) store.putString("lastMood",mood);
   online = true; message = "Conectado por Wi-Fi"; return true;
 }
 
@@ -271,7 +273,8 @@ void movaNetworkTask(void *) {
   deviceId=store.getString("deviceId"); deviceToken=store.getString("token"); apiUrl=store.getString("api");
   sosPending=store.getBool("sos",false);
   if(deserializeJson(networks,store.getString("networks","[]")) || !networks.is<JsonArray>())networks.to<JsonArray>();
-  cachedState="{\"emergencyContact\":"+store.getString("contact","null")+"}";
+  cachedState="{\"emergencyContact\":"+store.getString("contact","null")+
+      ",\"payload\":{\"mood\":"+store.getString("lastMood","null")+"}}";
   WiFi.mode(WIFI_STA); WiFi.persistent(false); WiFi.setAutoReconnect(true);
   MDNS.begin(("mova-"+String(uint32_t(ESP.getEfuseMac()),HEX)).c_str());
   BLEDevice::init("MOVA");

@@ -1,6 +1,7 @@
 import { useWearableController } from "../../controllers/useWearableController"
 import { WA, KIDS_MOODS, type WPage } from "../../models/wearable"
 import WearableCase from "./WearableCase"
+import WearableStandby from "./WearableStandby"
 export function WearableDevice({
   onSOS,
   sosAck,
@@ -10,6 +11,9 @@ export function WearableDevice({
 }) {
   const {
     battery,
+    standby,
+    recordActivity,
+    wake,
     emergencyContact,
     sosSent,
     pendingQuery,
@@ -67,11 +71,12 @@ export function WearableDevice({
   )
 
   return (
-    <WearableCase background={sosActive ? "#FF3B30" : "#FAF5FF"} footer={
+    <WearableCase onActivity={recordActivity} background={sosActive ? "#FF3B30" : "#FAF5FF"} footer={
       <p role="status" style={{ maxWidth: 240, textAlign: "center", fontSize: 12, color: "#4A4A6A", margin: "18px 0 0" }}>
         {status}{acknowledged ? " · SOS confirmado por el teléfono" : ""}
       </p>
     }>
+      {standby ? <WearableStandby mood={mood} time={hh} onWake={wake} /> : <>
         {pendingQuery && !sosActive && <div role="dialog" aria-label="Consulta del tutor" style={{
           position: "absolute", inset: 0, zIndex: 45, background: "#FAF5FF",
           display: "flex", flexDirection: "column", textAlign: "center",
@@ -686,6 +691,7 @@ export function WearableDevice({
             )}
           </div>
         )}
+      </>}
     </WearableCase>
   )
 }

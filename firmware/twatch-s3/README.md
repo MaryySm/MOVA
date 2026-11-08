@@ -62,6 +62,7 @@ Las claves Wi-Fi y el token del reloj se guardan en NVS local; nunca en las tabl
 - Hay una consulta pendiente por reloj. Vence a los quince minutos; sin respuesta no significa «No». El teléfono muestra un aviso al llegar la respuesta, sin una lista de consultas en Ajustes. El transporte distingue entrega, respuesta y vencimiento internamente.
 - Las actividades del perfil y el registro emocional utilizan las rutas actuales. El seguimiento sigue usando el plazo configurado en la API (30 segundos de prueba).
 - Orden de prioridad: **SOS → consulta del tutor → seguimiento emocional → pantalla habitual**.
+- Tras 15 segundos sin interacción, el reloj muestra en grande el último estado registrado, con la hora arriba. Un toque vuelve a Inicio. El reposo es visual: mantiene activa la consulta a la API y cede ante SOS, consultas y seguimiento emocional. También está disponible en el simulador.
 - Mantener SOS cuatro segundos muestra inmediatamente el contacto local. Sin internet indica que el envío está pendiente y lo reintenta. El aviso registrado solo se afirma después de confirmación de la API. El tutor debe confirmar el SOS desde el teléfono.
 - El contacto SOS se actualiza al consultar la API y se conserva tras reiniciar. Antes de una primera sincronización no se inventa información faltante.
 - La batería procede de la PMU y se envía una vez por minuto si el valor es válido. No se generan lecturas falsas de pulso o ubicación: el T-Watch S3 base no debe tratarse como si incluyera esos sensores.

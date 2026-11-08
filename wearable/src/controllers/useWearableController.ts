@@ -3,6 +3,9 @@ import type { WPage } from "../models/wearable"
 import { KIDS_ACTIVITIES } from "../models/wearable"
 import { useSharedDevice } from "./useSharedDevice"
 import { SHARED_DEVICE_ID, type DeviceState } from "../models/sharedDevice"
+
+const STANDBY_DELAY_MS = 15_000
+
 export function useWearableController(onSOS: () => void, sosAck: boolean) {
   const [page, setPage] = useState<WPage>("home")
 
@@ -69,6 +72,23 @@ export function useWearableController(onSOS: () => void, sosAck: boolean) {
     if (state?.serverNow) setServerOffset(Date.parse(state.serverNow) - Date.now())
   }, [state?.serverNow])
   const followUp = state?.followUp ?? null
+  const [standby, setStandby] = useState(false)
+  const [lastActivity, setLastActivity] = useState(() => performance.now())
+  const standbyPaused = !state || sosActive || !!pendingQuery || !!followUp?.askedAt || busy || holding
+  const recordActivity = () => setLastActivity(performance.now())
+  const wake = () => {
+    setStandby(false)
+    setPage("home")
+    recordActivity()
+  }
+  useEffect(() => {
+    if (standbyPaused) {
+      setStandby(false)
+      return
+    }
+    const timer = window.setTimeout(() => setStandby(true), STANDBY_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [lastActivity, standbyPaused])
   useEffect(() => {
     if (followUp?.dueAt && !followUp.askedAt && !sosActive && !pendingQuery && !busy &&
         Date.now() + serverOffset >= Date.parse(followUp.dueAt) && Date.now() - lastPromptAttempt.current > 5000) {
@@ -144,6 +164,9 @@ export function useWearableController(onSOS: () => void, sosAck: boolean) {
   )
 
   return {
+    standby: standby && !standbyPaused,
+    recordActivity,
+    wake,
     emergencyContact: cachedContact,
     sosSent: state?.payload.sos ?? false,
     pendingQuery,

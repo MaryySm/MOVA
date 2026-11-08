@@ -10,8 +10,12 @@ Teléfono Flutter (`app/`), reloj web React (`wearable/`) y API Express/PostgreS
 
 ```sh
 cd backend
+cp -n .env.example .env
+# Edita .env y completa POSTGRES_PASSWORD antes de iniciar.
 docker compose up -d --build
 ```
+
+Si ya existe un volumen de PostgreSQL, asigna en `.env` la contraseña vigente. Cambiar el archivo por sí solo no cambia la contraseña de un usuario ya creado. Para rotarla con el contenedor activo, ejecuta `docker compose exec db psql -U mova -d mova`, usa `\password mova`, actualiza el archivo `.env` y vuelve a ejecutar `docker compose up -d`. El archivo `.env` queda fuera de Git.
 
 4. Abre otra terminal desde la raíz del proyecto:
 
@@ -41,7 +45,7 @@ Abre [Adminer](http://localhost:8080), selecciona PostgreSQL y usa:
 
 - Servidor: `db`
 - Usuario: `mova`
-- Contraseña local: `mova_dev_password`
+- Contraseña local: el valor de `POSTGRES_PASSWORD` en `backend/.env`
 - Base de datos: `mova`
 
 Hay **25 tablas**, incluida la tabla técnica de migraciones. Las tablas y rutas se describen en [backend/API.md](backend/API.md). Las migraciones se aplican automáticamente al iniciar la API, conservando los registros anteriores. El primer propietario que registre un identificador antiguo sin dueño incorpora sus registros emocionales históricos a su perfil.
@@ -53,7 +57,7 @@ La base de datos está en el contenedor PostgreSQL del proyecto. Para verla con 
 1. Abre Docker Desktop y asegúrate de que los contenedores de `backend/` estén ejecutándose (`docker compose up -d`).
 2. Abre pgAdmin 4. Haz clic derecho en **Servers → Register → Server**.
 3. En **General**, escribe `MOVA local` en Name.
-4. En **Connection** completa Host name/address `127.0.0.1`, Port `5432`, Maintenance database `mova`, Username `mova` y Password `mova_dev_password`.
+4. En **Connection** completa Host name/address `127.0.0.1`, Port `5432`, Maintenance database `mova`, Username `mova` y Password con el valor de `POSTGRES_PASSWORD` en `backend/.env`.
 5. Guarda y abre **Servers → MOVA local → Databases → mova → Schemas → public → Tables**.
 6. Para ver los registros, haz clic derecho en una tabla y selecciona **View/Edit Data → All Rows**.
 

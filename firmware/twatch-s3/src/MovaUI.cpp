@@ -9,14 +9,17 @@ LV_FONT_DECLARE(mova_outfit_20);
 LV_FONT_DECLARE(mova_outfit_40);
 LV_FONT_DECLARE(mova_emoji_25);
 LV_FONT_DECLARE(mova_emoji_42);
+LV_FONT_DECLARE(mova_emoji_standby);
 
 namespace {
 // Existing MOVA Kids colors and Outfit; fixed physical display is 240 x 240.
 constexpr uint32_t BG=0xFAF5FF, INK=0x1A1A2E, MUTED=0x6B6B8F, ACCENT=0xA78BFA;
+constexpr uint32_t standbyDelayMs=15000;
 DynamicJsonDocument state(32768);
 String page="home", drawn, queryId, followId;
 uint32_t receivedAt=0, lastDelivery=0, lastPrompt=0, busyUntil=0, holdStarted=0, lastClock=0;
 bool localSOS=false;
+bool standby=false;
 lv_obj_t *clockLabel=nullptr, *holdLabel=nullptr;
 
 time_t dateSeconds(const char *value) {
@@ -36,9 +39,20 @@ String mode() {
   if(hasQuery())return "query";
   if(hasFollowup())return "followup";
   if(!(state["paired"]|false) || page=="setup")return "setup";
+  if(standby)return "standby";
   return page;
 }
 bool busy() { return int32_t(busyUntil-millis())>0; }
+const char *standbyEmoji(const String &mood) {
+  if(mood=="¡Genial!")return "😄";
+  if(mood=="Bien")return "🙂";
+  if(mood=="Normal")return "😐";
+  if(mood=="Cansado")return "😴";
+  if(mood=="Triste")return "😢";
+  if(mood=="Enojado")return "😡";
+  if(mood=="Estresado")return "😤";
+  return nullptr;
+}
 void send(const char *action,const String &id="",bool answer=false) {
   StaticJsonDocument<256> data;data["action"]=action;
   if(id.length())data["id"]=id;
@@ -97,8 +111,13 @@ void sosEvent(lv_event_t *event) {
 }
 void render() {
   const String current=mode();
-  String signature=current+String(busy())+String(state["online"]|false)+(state["message"]|"")+(state["setupCode"]|"");
-  for(const char *key:{"payload","tasks","pendingQuery","followUp","emergencyContact"})serializeJson(state[key],signature);
+  String signature=current;
+  if(current=="standby") {
+    serializeJson(state["payload"]["mood"],signature);
+  } else {
+    signature+=String(busy())+String(state["online"]|false)+(state["message"]|"")+(state["setupCode"]|"");
+    for(const char *key:{"payload","tasks","pendingQuery","followUp","emergencyContact"})serializeJson(state[key],signature);
+  }
   if(signature==drawn)return;
   // Never destroy the pressed SOS control while an ordinary poll arrives.
   if(holdStarted && current=="home")return;
@@ -106,6 +125,25 @@ void render() {
   lv_obj_clean(lv_scr_act());clockLabel=nullptr;holdLabel=nullptr;
   lv_obj_set_style_bg_color(lv_scr_act(),lv_color_hex(current=="sos"?0xFF3B30:BG),0);
   lv_obj_set_style_text_font(lv_scr_act(),&mova_outfit_14,0);
+  if(current=="standby") {
+    auto surface=lv_obj_create(lv_scr_act());
+    lv_obj_remove_style_all(surface);
+    lv_obj_set_size(surface,240,240);
+    lv_obj_clear_flag(surface,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(surface,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(surface,[](lv_event_t *){
+      standby=false;page="home";lv_disp_trig_activity(nullptr);render();
+    },LV_EVENT_CLICKED,nullptr);
+    clockLabel=label(surface,"--:--",0,8,240,&mova_outfit_18,MUTED);
+    const char *emoji=standbyEmoji(state["payload"]["mood"]|"");
+    if(emoji) {
+      auto icon=label(surface,emoji,0,0,240,&mova_emoji_standby,0x8B6BC7);
+      lv_obj_align(icon,LV_ALIGN_CENTER,0,12);
+    } else {
+      label(surface,"Sin estado registrado",12,108,216,&mova_outfit_18,MUTED);
+    }
+    return;
+  }
   if(current=="sos") {
     label(lv_scr_act(),"🆘",85,12,70,&mova_emoji_25,0xFFFFFF);
     label(lv_scr_act(),(state["payload"]["sos"]|false)?"¡SOS registrado!":"SOS pendiente de conexión",12,46,216,&mova_outfit_18,0xFFFFFF);
@@ -231,6 +269,13 @@ void movaRender(const String &json) {
 }
 
 void movaUiTick() {
+  if(!(state["paired"]|false) || page=="setup" || sos() || hasQuery() || hasFollowup() || busy() || holdStarted) {
+    standby=false;
+    lv_disp_trig_activity(nullptr);
+  } else if(!standby && lv_disp_get_inactive_time(nullptr)>=standbyDelayMs) {
+    standby=true;
+    render();
+  }
   if(holdStarted && millis()-holdStarted>=4000) {
     holdStarted=0;localSOS=true;send("sos");drawn="";render();
   } else if(holdStarted && holdLabel) {

@@ -2,7 +2,7 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 export const base=process.env.MOVA_TEST_API_URL||'http://localhost:3000';
 export async function fixture(){
- const pool=new pg.Pool({connectionString:process.env.DATABASE_URL||'postgres://mova:mova_dev_password@localhost:5432/mova'});
+ const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
  const users=[]; const devices=[];
  async function request(path,method='GET',body,token){
   const options={method,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})};
