@@ -305,6 +305,12 @@ void render() {
 void movaRender(const String &json) {
   DynamicJsonDocument next(32768);
   if(deserializeJson(next,json))return;
+#ifdef MOVA_TWATCH_2020_V3
+  const String previousQuery=state["pendingQuery"]["id"].as<String>();
+  const String previousFollowup=state["followUp"]["id"].as<String>();
+  const bool previousAsked=!state["followUp"]["askedAt"].isNull();
+  const bool previousSOS=sos();
+#endif
   state.clear();state.set(next);
   if(setupWaiting && state["setupPhase"]=="waiting" && String(state["setupCode"]|"").length()) {
     setupWaiting=false;drawn="";
@@ -313,7 +319,14 @@ void movaRender(const String &json) {
     page="home";standby=false;setupWaiting=false;lv_disp_trig_activity(nullptr);
   }
   if((state["sosPending"]|false)||(state["payload"]["sos"]|false))localSOS=false;
-  receivedAt=millis();busyUntil=0;render();
+  receivedAt=millis();busyUntil=0;
+#ifdef MOVA_TWATCH_2020_V3
+  const bool newQuery=hasQuery() && state["pendingQuery"]["id"].as<String>()!=previousQuery;
+  const bool newFollowup=hasFollowup() &&
+      (!previousAsked || state["followUp"]["id"].as<String>()!=previousFollowup);
+  if(newQuery || newFollowup || (sos() && !previousSOS))watch.wakeDisplay();
+#endif
+  render();
 }
 
 void movaUiTick() {

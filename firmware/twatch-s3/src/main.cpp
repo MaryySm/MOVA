@@ -39,5 +39,8 @@ void loop() {
     }
   }
   lv_timer_handler();
+#ifdef MOVA_TWATCH_2020_V3
+  watch.tickDisplayPower();
+#endif
   delay(5);
 }

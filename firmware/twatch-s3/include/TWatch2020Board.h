@@ -8,6 +8,8 @@ public:
   void disableBootDisplay() {}
   bool begin();
   void setBrightness(uint8_t value);
+  void tickDisplayPower();
+  void wakeDisplay();
   int getBatteryPercent();
 };
 extern Mova2020Board watch;

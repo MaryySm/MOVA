@@ -76,6 +76,16 @@ Las claves Wi-Fi y el token del reloj se guardan en NVS local; nunca en las tabl
 - Cada actividad tiene una casilla táctil independiente de 42 × 42 píxeles: tocar el texto no la completa.
 - Orden de prioridad: **SOS → consulta del tutor → seguimiento emocional → pantalla habitual**.
 - Tras 15 segundos sin interacción, el reloj muestra en grande el último estado registrado, con la hora arriba. Un toque vuelve a Inicio. El reposo es visual: mantiene activa la consulta a la API y cede ante SOS, consultas y seguimiento emocional. También está disponible en el simulador.
+- En el T-Watch 2020 V3, tras 60 segundos sin contacto físico se apagan la retroiluminación y el panel ST7789 (display off/sleep in). El táctil, Wi-Fi y la consulta a la API permanecen activos. El primer contacto despierta la pantalla y se consume completo hasta levantar el dedo para no activar controles invisibles; un toque posterior permite interactuar normalmente. Una consulta nueva, un seguimiento recién solicitado o un SOS nuevo despiertan la pantalla y abren otro periodo de 60 segundos. Las consultas periódicas y el refresco de la hora no lo reinician. El controlador sigue procesando la interfaz y fuerza su redibujado al despertar. No es suspensión profunda del ESP32 ni una autonomía medida.
+
+La política de apagado tiene una prueba independiente del hardware. Desde esta carpeta, con un compilador C++ disponible:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I include test/display_idle_test.cpp -o /tmp/mova-display-idle-test
+/tmp/mova-display-idle-test
+```
+
+Comprueba el límite de 60 segundos, la cancelación de acciones durante el contacto de despertar, las alertas, el contacto sostenido y el desbordamiento del contador de milisegundos. La verificación del panel y el táctil requiere además el reloj físico.
 - Mantener SOS cuatro segundos muestra inmediatamente el contacto local. Sin internet indica que el envío está pendiente y lo reintenta. El aviso registrado solo se afirma después de confirmación de la API. El tutor debe confirmar el SOS desde el teléfono.
 - El SOS pendiente se intenta enviar de inmediato y se reintenta cada dos segundos más la duración de la petición. La respuesta del envío actualiza la pantalla directamente, sin depender de una segunda consulta para mostrar la confirmación.
 - El contacto SOS se actualiza al consultar la API y se conserva tras reiniciar. Antes de una primera sincronización no se inventa información faltante.
