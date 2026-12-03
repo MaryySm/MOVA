@@ -28,6 +28,18 @@ class ApiConnection {
   static Future<void> restore() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString('mova_api_url');
+    // Opt-in deployment migration: an app update keeps iOS preferences, so a
+    // new compiled endpoint alone would leave the old local server selected.
+    if (const bool.fromEnvironment('MOVA_RESET_CONNECTION') &&
+        prefs.getString('mova_applied_api_default') != defaultMovaApiUrl) {
+      if (saved != defaultMovaApiUrl) {
+        await prefs.remove('mova_session');
+      }
+      await prefs.setString('mova_api_url', defaultMovaApiUrl);
+      await prefs.setString('mova_applied_api_default', defaultMovaApiUrl);
+      url = defaultMovaApiUrl;
+      return;
+    }
     url = saved == null ? defaultMovaApiUrl : normalize(saved);
   }
 

@@ -1,5 +1,7 @@
 # MOVA
 
+La aplicación móvil nativa se ejecuta en orientación vertical fija. El bloqueo se aplica al inicio de Flutter y en las configuraciones nativas de iOS y Android; no cambia el comportamiento de giro del navegador web.
+
 Teléfono Flutter (`app/`), reloj web React (`wearable/`) y API Express/PostgreSQL (`backend/`). Ambos clientes usan cuentas, perfiles y dispositivos persistidos en una misma base de datos.
 
 ## Ejecutar desde Visual Studio Code

@@ -19,10 +19,12 @@ class WatchProvisioningDialog extends StatefulWidget {
       required this.code,
       required this.api,
       required this.profileId,
-      this.expectedDeviceId});
+      this.expectedDeviceId,
+      this.onProvisioned});
   final String code, profileId;
   final String? expectedDeviceId;
   final MovaApi api;
+  final ValueChanged<String>? onProvisioned;
   @override
   State<WatchProvisioningDialog> createState() =>
       _WatchProvisioningDialogState();
@@ -131,9 +133,48 @@ class _WatchProvisioningDialogState extends State<WatchProvisioningDialog> {
     if (widget.expectedDeviceId == null &&
         existing.isNotEmpty &&
         _identity?['deviceId'] != existing) {
-      throw Exception(
-          'Este reloj ya está vinculado. Configura su Wi-Fi desde el dispositivo correspondiente.');
+      final devices = await widget.api.get('/api/devices') as List;
+      if (devices.any((device) => device['id'] == existing)) {
+        throw Exception(
+            'Este reloj ya está vinculado en tu cuenta. Selecciónalo y abre Wi-Fi del reloj.');
+      }
+      if (!mounted) return;
+      setState(() => _message =
+          'El reloj conserva un enlace anterior. Comprobando su revocación con la API…');
+      await _sendConfiguration({'recover': true}, completedPhase: 'unpaired');
     }
+  }
+
+  Future<Map<String, dynamic>> _sendConfiguration(
+      Map<String, dynamic> extra, {required String completedPhase}) async {
+    final request = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+    final payload = utf8.encode('\n${jsonEncode({
+          'v': 1,
+          'request': request,
+          'code': widget.code,
+          'ssid': _ssid.text,
+          'password': _password.text,
+          'apiUrl': ApiConnection.url,
+          ...extra,
+        })}\n');
+    // Wi-Fi credentials travel only over authenticated BLE, never via the API.
+    for (var offset = 0; offset < payload.length; offset += 20) {
+      await _write!.write(
+          payload.sublist(offset, math.min(offset + 20, payload.length)),
+          withoutResponse: false);
+    }
+    final until = DateTime.now().add(const Duration(seconds: 50));
+    while (mounted && DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      final status = await _readStatus();
+      if (status['request'] != request) continue;
+      if (status['phase'] == completedPhase) return status;
+      if (status['phase'] == 'error') {
+        throw Exception(status['error'] ?? 'No se pudo configurar el reloj.');
+      }
+    }
+    throw Exception(
+        'No llegó confirmación del reloj. Revisa la conexión antes de reintentar.');
   }
 
   Future<void> _provision() async {
@@ -159,6 +200,7 @@ class _WatchProvisioningDialogState extends State<WatchProvisioningDialog> {
       if (_device?.isConnected != true) await _connect();
       if (!mounted) return;
       await _validateDevice();
+      if (!mounted) return;
       if (widget.expectedDeviceId == null && _identity == null) {
         final start = await widget.api.post('/api/pairings/start', {});
         final claimed = await widget.api.post('/api/pairings/claim', {
@@ -173,40 +215,15 @@ class _WatchProvisioningDialogState extends State<WatchProvisioningDialog> {
           'token': paired['token']
         };
       }
-      final request = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
-      final payload = utf8.encode('\n${jsonEncode({
-            'v': 1,
-            'request': request,
-            'code': widget.code,
-            'ssid': ssid,
-            'password': password,
-            'apiUrl': ApiConnection.url,
-            ...?_identity,
-          })}\n');
-      // Twenty-byte frames work with the default ATT MTU on both iOS and Android.
-      for (var offset = 0; offset < payload.length; offset += 20) {
-        await _write!.write(
-            payload.sublist(offset, math.min(offset + 20, payload.length)),
-            withoutResponse: false);
-      }
       if (mounted) {
         setState(() => _message = 'El reloj está comprobando la red y la API…');
       }
-      final until = DateTime.now().add(const Duration(seconds: 50));
-      while (mounted && DateTime.now().isBefore(until)) {
-        await Future<void>.delayed(const Duration(milliseconds: 700));
-        final status = await _readStatus();
-        if (status['request'] != request) continue;
-        if (status['phase'] == 'ready') {
-          if (mounted) Navigator.pop(context, true);
-          return;
-        }
-        if (status['phase'] == 'error') {
-          throw Exception(status['error'] ?? 'No se pudo configurar el reloj.');
-        }
-      }
-      throw Exception(
-          'No llegó confirmación del reloj. Revisa la conexión antes de reintentar.');
+      final status = await _sendConfiguration(
+          Map<String, dynamic>.from(_identity ?? const {}), completedPhase: 'ready');
+      if (!mounted) return;
+      final deviceId = status['deviceId'] as String?;
+      if (deviceId != null && deviceId.isNotEmpty) widget.onProvisioned?.call(deviceId);
+      if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (mounted) {
         setState(

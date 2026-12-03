@@ -12,6 +12,7 @@ import 'watch_message_dialog.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -45,7 +46,15 @@ const _sectionBackgrounds = <Color>[
   Color(0xfff8f0ff),
 ];
 
-void main() => runApp(const MovaApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+    ]);
+  }
+  runApp(const MovaApp());
+}
 
 class MovaApp extends StatelessWidget {
   const MovaApp({super.key});

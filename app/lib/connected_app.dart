@@ -438,7 +438,10 @@ class _ConnectedDashboardState extends State<ConnectedDashboard> {
     try {
       if (!kIsWeb) {
         final provisioned = await showDialog<bool>(context: context, barrierDismissible: false,
-            builder: (_) => WatchProvisioningDialog(code: code, api: _api, profileId: _profileId!));
+            builder: (_) => WatchProvisioningDialog(code: code, api: _api, profileId: _profileId!,
+              onProvisioned: (id) {
+                if (mounted) setState(() { _generation++; _deviceId = id; _state = null; });
+              }));
         if (provisioned == true) { await _reload(); return; }
         // The web simulator has no BLE radio; API pairing remains available explicitly.
         if (provisioned != false || !mounted) return;

@@ -15,12 +15,17 @@ namespace {
 // Existing MOVA Kids colors and Outfit; fixed physical display is 240 x 240.
 constexpr uint32_t BG=0xFAF5FF, INK=0x1A1A2E, MUTED=0x6B6B8F, ACCENT=0xA78BFA;
 constexpr uint32_t standbyDelayMs=15000;
+constexpr uint32_t setupHoldDelayMs=5000;
 DynamicJsonDocument state(32768);
 String page="home", drawn, queryId, followId;
 uint32_t receivedAt=0, lastDelivery=0, lastPrompt=0, busyUntil=0, holdStarted=0, lastClock=0;
+uint32_t setupHoldStarted=0;
+bool setupHolding=false, setupWaiting=false;
+String setupHoldMode;
 bool localSOS=false;
 bool standby=false;
 lv_obj_t *clockLabel=nullptr, *holdLabel=nullptr;
+lv_obj_t *setupHoldLabel=nullptr;
 
 time_t dateSeconds(const char *value) {
   if (!value) return 0;
@@ -35,10 +40,12 @@ bool sos() { return localSOS || (state["sosPending"]|false) || (state["payload"]
 bool hasQuery() { return !state["pendingQuery"].isNull() && remaining(state["pendingQuery"]["expires_at"])>0; }
 bool hasFollowup() { return !state["followUp"].isNull() && !state["followUp"]["askedAt"].isNull(); }
 String mode() {
+  // An intentional Wi-Fi recovery must remain accessible even with an offline SOS.
+  if(page=="setup")return "setup";
   if(sos())return "sos";
   if(hasQuery())return "query";
   if(hasFollowup())return "followup";
-  if(!(state["paired"]|false) || page=="setup")return "setup";
+  if(!(state["paired"]|false))return "setup";
   if(standby)return "standby";
   return page;
 }
@@ -76,6 +83,23 @@ lv_obj_t *button(const String &text,int x,int y,int w,int h,uint32_t color,lv_ev
   return btn;
 }
 void render();
+void setupEvent(lv_event_t *event) {
+  const auto code=lv_event_get_code(event);
+  if(code==LV_EVENT_PRESSED) {
+    setupHolding=true;setupHoldStarted=millis();setupHoldMode=mode();
+    lv_disp_trig_activity(nullptr);
+  }
+  if(code==LV_EVENT_RELEASED || code==LV_EVENT_PRESS_LOST || code==LV_EVENT_DELETE) {
+    setupHolding=false;
+    if(code!=LV_EVENT_DELETE && setupHoldLabel)lv_label_set_text(setupHoldLabel,"Wi-Fi");
+  }
+}
+void setupButton(bool emergency=false) {
+  auto btn=button("",emergency?188:174,emergency?5:179,48,emergency?32:38,
+      emergency?0xFFE5EC:0xEDE4FF,setupEvent);
+  setupHoldLabel=label(btn,"Wi-Fi",0,0,44,&mova_outfit_10);
+  lv_obj_center(setupHoldLabel);
+}
 void navigation(lv_event_t *event) {
   if(lv_event_get_code(event)!=LV_EVENT_CLICKED)return;
   page=static_cast<const char *>(lv_event_get_user_data(event));drawn="";render();
@@ -121,8 +145,11 @@ void render() {
   if(signature==drawn)return;
   // Never destroy the pressed SOS control while an ordinary poll arrives.
   if(holdStarted && current=="home")return;
+  // Polls must not recreate a button while the user is holding it.
+  if(setupHolding && current==setupHoldMode)return;
+  setupHolding=false;
   drawn=signature;
-  lv_obj_clean(lv_scr_act());clockLabel=nullptr;holdLabel=nullptr;
+  lv_obj_clean(lv_scr_act());clockLabel=nullptr;holdLabel=nullptr;setupHoldLabel=nullptr;
   lv_obj_set_style_bg_color(lv_scr_act(),lv_color_hex(current=="sos"?0xFF3B30:BG),0);
   lv_obj_set_style_text_font(lv_scr_act(),&mova_outfit_14,0);
   if(current=="standby") {
@@ -145,6 +172,7 @@ void render() {
     return;
   }
   if(current=="sos") {
+    setupButton(true);
     label(lv_scr_act(),"🆘",85,12,70,&mova_emoji_25,0xFFFFFF);
     label(lv_scr_act(),(state["payload"]["sos"]|false)?"¡SOS registrado!":"SOS pendiente de conexión",12,46,216,&mova_outfit_18,0xFFFFFF);
     if(!state["emergencyContact"].isNull()) {
@@ -169,7 +197,10 @@ void render() {
   if(current=="setup") {
     back("Wi-Fi del reloj");
     const String code=state["setupCode"]|"";
-    if(code.length()) {
+    if(setupWaiting) {
+      label(lv_scr_act(),"Abriendo enlace Bluetooth…",15,75,210,&mova_outfit_18);
+      label(lv_scr_act(),"Acerca el teléfono al reloj",12,145,216,&mova_outfit_12,MUTED);
+    } else if(code.length()) {
       label(lv_scr_act(),"Escanea desde MOVA o ingresa",8,48,224,&mova_outfit_12,MUTED);
       const String qr="mova://pair?code="+code;
       auto image=lv_qrcode_create(lv_scr_act(),86,lv_color_hex(INK),lv_color_white());
@@ -178,7 +209,9 @@ void render() {
       label(lv_scr_act(),"Código Bluetooth · 10 minutos",8,194,224,&mova_outfit_12,MUTED);
     } else {
       label(lv_scr_act(),"Inicia la configuración y acerca el teléfono",15,60,210,&mova_outfit_18);
-      button("Mostrar código",24,135,192,42,0xDDD0FF,[](lv_event_t *event){if(lv_event_get_code(event)==LV_EVENT_CLICKED)send("setup");});
+      button("Mostrar código",24,135,192,42,0xDDD0FF,[](lv_event_t *event){
+        if(lv_event_get_code(event)==LV_EVENT_CLICKED){setupWaiting=true;movaRequestSetup();drawn="";render();}
+      });
     }
     label(lv_scr_act(),state["message"]|"",8,216,224,&mova_outfit_10,MUTED);
     return;
@@ -189,19 +222,30 @@ void render() {
     lv_obj_set_style_pad_all(list,2,0);lv_obj_set_style_border_width(list,0,0);lv_obj_set_style_bg_opa(list,LV_OPA_TRANSP,0);
     int y=0,index=0;
     for(JsonObject task:state["tasks"].as<JsonArray>()) {
-      auto row=lv_btn_create(list);lv_obj_set_pos(row,0,y);lv_obj_set_size(row,214,43);
+      auto row=lv_obj_create(list);lv_obj_set_pos(row,0,y);lv_obj_set_size(row,214,54);
+      lv_obj_clear_flag(row,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_set_style_pad_all(row,0,0);lv_obj_set_style_border_width(row,0,0);
       lv_obj_set_style_bg_color(row,lv_color_hex((task["done"]|false)?0xBBFBD0:0xFFFFFF),0);
       lv_obj_set_style_radius(row,12,0);lv_obj_set_style_shadow_width(row,0,0);
-      label(row,task["title"].as<String>(),0,0,155,&mova_outfit_14);
-      label(row,task["scheduled_time"].as<String>().substring(0,5),150,0,49,&mova_outfit_10,MUTED);
-      lv_obj_add_event_cb(row,[](lv_event_t *event){
+      auto title=label(row,task["title"].as<String>(),7,5,149,&mova_outfit_14);
+      lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_LEFT,0);
+      lv_obj_set_height(title,20);lv_label_set_long_mode(title,LV_LABEL_LONG_DOT);
+      auto time=label(row,task["scheduled_time"].as<String>().substring(0,5),7,31,149,&mova_outfit_10,MUTED);
+      lv_obj_set_style_text_align(time,LV_TEXT_ALIGN_LEFT,0);
+      auto check=lv_btn_create(row);lv_obj_set_pos(check,165,6);lv_obj_set_size(check,42,42);
+      lv_obj_set_style_radius(check,8,0);lv_obj_set_style_shadow_width(check,0,0);
+      lv_obj_set_style_border_width(check,2,0);lv_obj_set_style_border_color(check,lv_color_hex(ACCENT),0);
+      lv_obj_set_style_bg_color(check,lv_color_hex((task["done"]|false)?0xBBFBD0:0xFFFFFF),0);
+      auto mark=label(check,(task["done"]|false)?LV_SYMBOL_OK:"",0,0,30,LV_FONT_DEFAULT);
+      lv_obj_center(mark);
+      lv_obj_add_event_cb(check,[](lv_event_t *event){
         if(lv_event_get_code(event)!=LV_EVENT_CLICKED||busy())return;
         size_t index=(size_t)lv_event_get_user_data(event);
         JsonObject task=state["tasks"][index];StaticJsonDocument<256> command;
         command["action"]="task";command["id"]=task["id"];command["done"]=!(task["done"]|false);
         String json;serializeJson(command,json);movaSend(json);busyUntil=millis()+15000;
       },LV_EVENT_CLICKED,(void*)index++);
-      y+=49;
+      y+=60;
     }
     return;
   }
@@ -253,10 +297,8 @@ void render() {
   lv_obj_set_style_radius(sosButton,LV_RADIUS_CIRCLE,0);
   lv_obj_set_style_bg_grad_color(sosButton,lv_color_hex(0xFF6B9D),0);lv_obj_set_style_bg_grad_dir(sosButton,LV_GRAD_DIR_VER,0);
   holdLabel=label(sosButton,"🆘",0,0,40,&mova_emoji_25,0xFFFFFF);lv_obj_center(holdLabel);
-  // Long press on the status line opens setup without changing existing home buttons.
-  auto status=label(lv_scr_act(),state["message"]|"",5,221,230,&mova_outfit_10,MUTED);
-  lv_obj_add_flag(status,LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_event_cb(status,[](lv_event_t *event){if(lv_event_get_code(event)==LV_EVENT_LONG_PRESSED){page="setup";drawn="";render();}},LV_EVENT_LONG_PRESSED,nullptr);
+  setupButton();
+  label(lv_scr_act(),state["message"]|"",5,221,230,&mova_outfit_10,MUTED);
 }
 }
 
@@ -264,17 +306,33 @@ void movaRender(const String &json) {
   DynamicJsonDocument next(32768);
   if(deserializeJson(next,json))return;
   state.clear();state.set(next);
+  if(setupWaiting && state["setupPhase"]=="waiting" && String(state["setupCode"]|"").length()) {
+    setupWaiting=false;drawn="";
+  }
+  if(page=="setup" && !setupWaiting && state["setupPhase"]=="ready" && (state["online"]|false)) {
+    page="home";standby=false;setupWaiting=false;lv_disp_trig_activity(nullptr);
+  }
   if((state["sosPending"]|false)||(state["payload"]["sos"]|false))localSOS=false;
   receivedAt=millis();busyUntil=0;render();
 }
 
 void movaUiTick() {
-  if(!(state["paired"]|false) || page=="setup" || sos() || hasQuery() || hasFollowup() || busy() || holdStarted) {
+  if(!(state["paired"]|false) || page=="setup" || sos() || hasQuery() || hasFollowup() || busy() || holdStarted || setupHolding) {
     standby=false;
     lv_disp_trig_activity(nullptr);
   } else if(!standby && lv_disp_get_inactive_time(nullptr)>=standbyDelayMs) {
     standby=true;
     render();
+  }
+  if(setupHolding && mode()==setupHoldMode) {
+    const uint32_t elapsed=millis()-setupHoldStarted;
+    if(elapsed>=setupHoldDelayMs) {
+      setupHolding=false;setupWaiting=true;standby=false;page="setup";
+      movaRequestSetup();drawn="";render();
+    } else if(setupHoldLabel) {
+      String countdown=String((setupHoldDelayMs-elapsed+999)/1000)+" s";
+      lv_label_set_text(setupHoldLabel,countdown.c_str());
+    }
   }
   if(holdStarted && millis()-holdStarted>=4000) {
     holdStarted=0;localSOS=true;send("sos");drawn="";render();
